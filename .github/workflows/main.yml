@@ -35,20 +35,33 @@ jobs:
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "UserAuthentication" -Value 0
           
-          # Matikan firewall (sesuai original)
+          # Matikan firewall
           Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled False
           
-          # === FIX BUG 1: Enable built-in Administrator (lebih reliable) ===
-          net user Administrator "${{ github.event.inputs.rdp_password }}" /active:yes
+          $username = "Administrator"
+          \( password = " \){{ github.event.inputs.rdp_password }}"
+          
+          Write-Host "Mencoba mengaktifkan akun $username..."
+          
+          # Coba enable dulu
+          net user $username $password /active:yes 2>$null
+          
+          if ($LASTEXITCODE -ne 0) {
+              Write-Host "Akun $username tidak ditemukan. Membuat akun baru..."
+              net user $username $password /add
+              net localgroup Administrators $username /add
+          } else {
+              Write-Host "Akun $username berhasil diaktifkan."
+          }
           
           # Pastikan masuk group Remote Desktop Users
-          Add-LocalGroupMember -Group "Remote Desktop Users" -Member "Administrator" -ErrorAction SilentlyContinue
+          net localgroup "Remote Desktop Users" $username /add 2>$null
           
           # Matikan UAC prompt
           Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name "ConsentPromptBehaviorAdmin" -Value 0
           Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name "PromptOnSecureDesktop" -Value 0
           
-          Write-Host "✅ Administrator berhasil diaktifkan"
+          Write-Host "✅ Setup user selesai. Username: $username"
 
       - name: Restore Chrome Profile (Jika Ada)
         env:
@@ -57,7 +70,7 @@ jobs:
         run: |
           Write-Host "🔄 Mencoba me-restore profil Chrome dari tag: $env:RELEASE_TAG"
           
-          $releaseExists = gh release view $env:RELEASE_TAG --repo ${{ github.repository }} 2>$null
+          gh release view $env:RELEASE_TAG --repo ${{ github.repository }} 2>$null
           
           if ($LASTEXITCODE -eq 0) {
               Write-Host "📥 Backup ditemukan! Mengunduh..."
@@ -97,7 +110,7 @@ jobs:
           Write-Host "Mengunggah ke GitHub Releases..."
           `$tag = "chrome-profile-backup-$hostnameInput"
           
-          # === FIX BUG 2: Buat release dulu jika belum ada ===
+          # Buat release dulu jika belum ada
           gh release view `\( tag --repo " \){{ github.repository }}" 2>`$null
           if (`$LASTEXITCODE -ne 0) {
               Write-Host "📦 Release belum ada, membuat release baru..."
