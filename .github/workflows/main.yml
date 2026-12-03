@@ -39,16 +39,16 @@ jobs:
           Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled False
           
           $username = "Administrator"
-          \( password = " \){{ github.event.inputs.rdp_password }}"
+          \( password = ' \){{ github.event.inputs.rdp_password }}'
           
           Write-Host "Mencoba mengaktifkan akun $username..."
           
           # Coba enable dulu
-          net user $username $password /active:yes 2>$null
+          net user $username "$password" /active:yes 2>$null
           
           if ($LASTEXITCODE -ne 0) {
               Write-Host "Akun $username tidak ditemukan. Membuat akun baru..."
-              net user $username $password /add
+              net user $username "$password" /add
               net localgroup Administrators $username /add
           } else {
               Write-Host "Akun $username berhasil diaktifkan."
