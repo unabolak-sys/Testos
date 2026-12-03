@@ -6,19 +6,16 @@ on:
       hostname:
         description: 'Nama komputer di Tailscale (WAJIB BEDA untuk setiap RDP)'
         required: true
-        default: 'rdp-github-1'
+        default: 'rdp-1'
       rdp_password:
         description: 'Password login RDP Windows'
         required: true
-        default: 'P@ssw0rdRDP123!'
+        default: 'Richo!'
 
 jobs:
   rdp:
     runs-on: windows-latest
     timeout-minutes: 360
-    
-    permissions:
-      contents: write
 
     steps:
       - name: Hubungkan ke Tailscale
@@ -30,111 +27,30 @@ jobs:
       - name: Setup User Administrator & RDP
         run: |
           Write-Host "🚀 Mengkonfigurasi Sistem..."
+          
+          # A. Enable RDP
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "UserAuthentication" -Value 0
+          
+          # B. Matikan Firewall
           Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled False
           
+          # C. Membuat User Administrator Baru (Karena bawaan di-rename)
           $password = ConvertTo-SecureString -String "${{ github.event.inputs.rdp_password }}" -AsPlainText -Force
           New-LocalUser -Name "Administrator" -Password $password -FullName "Administrator" -Description "RDP Admin Account"
           Add-LocalGroupMember -Group "Administrators" -Member "Administrator"
           Add-LocalGroupMember -Group "Remote Desktop Users" -Member "Administrator"
           
+          # D. Bypass UAC (Agar Full Mode Admin tanpa pop-up konfirmasi)
           Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name "ConsentPromptBehaviorAdmin" -Value 0
           Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name "PromptOnSecureDesktop" -Value 0
 
-      - name: Restore Chrome Profile (Jika Ada)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: chrome-profile-backup-${{ github.event.inputs.hostname }}
+      - name: Optimize Performance (Programs Mode)
         run: |
-          Write-Host "🔄 Mencoba me-restore profil Chrome dari tag: $env:RELEASE_TAG"
-          
-          $ErrorActionPreference = "Continue"
-          $releaseExists = gh release view $env:RELEASE_TAG --repo ${{ github.repository }} 2>$null
-          
-          if ($releaseExists) {
-              Write-Host "📥 Backup ditemukan! Mengunduh..."
-              gh release download $env:RELEASE_TAG -p "chrome_backup.zip" --repo ${{ github.repository }} --clobber
-              
-              # PERBAIKAN PATH: Ekstrak ke folder 'Chrome', bukan 'User Data'
-              $destParent = "$env:LOCALAPPDATA\Google\Chrome"
-              $userDataPath = "$destParent\User Data"
-              
-              # Hapus folder User Data lama (jika ada) agar bersih
-              if (Test-Path $userDataPath) { 
-                  Remove-Item $userDataPath -Recurse -Force -ErrorAction SilentlyContinue 
-              }
-              
-              if (-not (Test-Path $destParent)) { New-Item -ItemType Directory -Force -Path $destParent | Out-Null }
-              
-              Write-Host "📦 Mengekstrak profil..."
-              # Ekstrak ke folder parent, karena di dalam zip ada folder 'User Data'
-              Expand-Archive -Path "chrome_backup.zip" -DestinationPath $destParent -Force
-              Remove-Item "chrome_backup.zip" -Force
-              
-              Write-Host "✅ Profil Chrome berhasil di-restore (Ekstensi & Setting)."
-              Write-Host "⚠️ CATATAN: Login (Cookie) mungkin perlu dilakukan ulang karena enkripsi keamanan Windows."
-          } else {
-              Write-Host "⚠️ Belum ada file backup untuk hostname ini. Chrome akan mulai dari awal."
-          }
-          
-          exit 0
-
-      - name: Buat Shortcut Backup di Desktop
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          $hostnameInput = "${{ github.event.inputs.hostname }}"
-          $token = "${{ secrets.GITHUB_TOKEN }}"
-          $repo = "${{ github.repository }}"
-          
-          $backupScript = @"
-          `$env:GH_TOKEN = "$token"
-          Write-Host "Mulai backup profil Chrome untuk $hostnameInput..."
-          Write-Host "Menutup Chrome..."
-          Stop-Process -Name chrome -Force -ErrorAction SilentlyContinue
-          Start-Sleep -Seconds 3
-          
-          `$profilePath = "`$env:LOCALAPPDATA\Google\Chrome\User Data"
-          `$zipPath = "`$env:TEMP\chrome_backup.zip" 
-          
-          if (Test-Path `$zipPath) { Remove-Item `$zipPath -Force }
-          
-          Write-Host "Mengompres file (ini mungkin butuh beberapa detik)..."
-          Compress-Archive -Path `$profilePath -DestinationPath `$zipPath -Force -ErrorAction Stop
-          
-          if (Test-Path `$zipPath) {
-              Write-Host "Mengunggah ke GitHub Releases..."
-              
-              gh release view "chrome-profile-backup-$hostnameInput" --repo "$repo" 2>`$null
-              if (`$LASTEXITCODE -ne 0) {
-                  Write-Host "Membuat rilis baru untuk backup..."
-                  gh release create "chrome-profile-backup-$hostnameInput" --title "Backup Chrome - $hostnameInput" --notes "Backup otomatis profil Chrome." --repo "$repo"
-              }
-              
-              gh release upload "chrome-profile-backup-$hostnameInput" `$zipPath --clobber --repo "$repo"
-              
-              if (`$LASTEXITCODE -eq 0) {
-                  Write-Host "✅ BACKUP BERHASIL! Silakan tutup RDP."
-                  Remove-Item `$zipPath -Force
-              } else {
-                  Write-Host "❌ GAGAL MENGUNGGAH ke GitHub."
-              }
-          } else {
-              Write-Host "❌ GAGAL MEMBUAT FILE ZIP."
-          }
-          Start-Sleep -Seconds 5
-          "@
-          
-          $backupScript | Out-File -FilePath "C:\backup_chrome.ps1" -Encoding utf8
-          
-          $batContent = @"
-          @echo off
-          chcp 65001 >nul
-          powershell -ExecutionPolicy Bypass -File C:\backup_chrome.ps1
-          pause
-          "@
-          $batContent | Out-File -FilePath "C:\Users\Public\Desktop\BACKUP CHROME NOW.bat" -Encoding ascii
+          Write-Host "⚡ Mengubah Performance Options ke Mode 'Programs'..."
+          # Nilai 2 berarti memprioritaskan CPU untuk aplikasi foreground (Programs)
+          Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\PriorityControl' -Name "Win32PrioritySeparation" -Value 2
+          Write-Host "✅ Mode Programs berhasil diaktifkan!"
 
       - name: Tampilkan Info Koneksi RDP
         run: |
@@ -144,7 +60,9 @@ jobs:
           Write-Host "IP Tailscale : $tsIP"
           Write-Host "Username     : Administrator"
           Write-Host "=========================================="
+          Write-Host "🚀 Performa: Mode Programs (Foreground Priority)"
 
       - name: Jaga Sesi Tetap Aktif (Maks 6 Jam)
         run: |
+          # Looping untuk menahan RDP agar tidak mati sebelum 6 jam
           while ($true) { Start-Sleep -Seconds 60 }
