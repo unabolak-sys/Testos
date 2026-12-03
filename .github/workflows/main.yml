@@ -1,0 +1,137 @@
+name: Windows RDP Tailscale
+
+on:
+  workflow_dispatch:
+    inputs:
+      hostname:
+        description: 'Nama komputer di Tailscale (WAJIB BEDA untuk setiap RDP)'
+        required: true
+        default: 'rdp-github-1'
+      rdp_password:
+        description: 'Password login RDP Windows'
+        required: true
+        default: 'P@ssw0rdRDP123!'
+
+jobs:
+  rdp:
+    runs-on: windows-latest
+    timeout-minutes: 360
+    
+    permissions:
+      contents: write
+
+    steps:
+      - name: Hubungkan ke Tailscale
+        uses: tailscale/github-action@v3
+        with:
+          authkey: ${{ secrets.TS_AUTHKEY }}
+          args: --hostname=${{ github.event.inputs.hostname }}
+
+      - name: Setup User Administrator & RDP
+        run: |
+          Write-Host "🚀 Mengkonfigurasi Sistem..."
+          
+          # Enable RDP
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "UserAuthentication" -Value 0
+          
+          # Matikan firewall (sesuai original)
+          Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled False
+          
+          # === FIX BUG 1: Enable built-in Administrator (lebih reliable) ===
+          net user Administrator "${{ github.event.inputs.rdp_password }}" /active:yes
+          
+          # Pastikan masuk group Remote Desktop Users
+          Add-LocalGroupMember -Group "Remote Desktop Users" -Member "Administrator" -ErrorAction SilentlyContinue
+          
+          # Matikan UAC prompt
+          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name "ConsentPromptBehaviorAdmin" -Value 0
+          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name "PromptOnSecureDesktop" -Value 0
+          
+          Write-Host "✅ Administrator berhasil diaktifkan"
+
+      - name: Restore Chrome Profile (Jika Ada)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: chrome-profile-backup-${{ github.event.inputs.hostname }}
+        run: |
+          Write-Host "🔄 Mencoba me-restore profil Chrome dari tag: $env:RELEASE_TAG"
+          
+          $releaseExists = gh release view $env:RELEASE_TAG --repo ${{ github.repository }} 2>$null
+          
+          if ($LASTEXITCODE -eq 0) {
+              Write-Host "📥 Backup ditemukan! Mengunduh..."
+              gh release download $env:RELEASE_TAG -p "chrome_backup.zip" --repo ${{ github.repository }} --clobber
+              
+              $dest = "$env:LOCALAPPDATA\Google\Chrome\User Data"
+              if (-not (Test-Path $dest)) { 
+                  New-Item -ItemType Directory -Force -Path $dest | Out-Null 
+              }
+              
+              Write-Host "📦 Mengekstrak profil..."
+              Expand-Archive -Path "chrome_backup.zip" -DestinationPath $dest -Force
+              Remove-Item "chrome_backup.zip" -Force
+              Write-Host "✅ Profil Chrome berhasil di-restore."
+          } else {
+              Write-Host "⚠️ Belum ada file backup untuk hostname ini. Chrome akan mulai dari awal."
+          }
+
+      - name: Buat Shortcut Backup di Desktop
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          \( hostnameInput = " \){{ github.event.inputs.hostname }}"
+          
+          $backupScript = @"
+          Write-Host "⏳ Memulai backup profil Chrome untuk $hostnameInput..."
+          Write-Host "Menutup Chrome..."
+          Stop-Process -Name chrome -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 3
+          
+          `$profilePath = "`$env:LOCALAPPDATA\Google\Chrome\User Data"
+          `$zipPath = "C:\chrome_backup.zip"
+          
+          Write-Host "Mengompres file (ini mungkin butuh beberapa detik)..."
+          Compress-Archive -Path `$profilePath -DestinationPath `$zipPath -Force
+          
+          Write-Host "Mengunggah ke GitHub Releases..."
+          `$tag = "chrome-profile-backup-$hostnameInput"
+          
+          # === FIX BUG 2: Buat release dulu jika belum ada ===
+          gh release view `\( tag --repo " \){{ github.repository }}" 2>`$null
+          if (`$LASTEXITCODE -ne 0) {
+              Write-Host "📦 Release belum ada, membuat release baru..."
+              gh release create `$tag --title "Chrome Profile Backup - \( hostnameInput" --notes "Auto-generated backup" --repo " \){{ github.repository }}"
+          }
+          
+          gh release upload `$tag `\( zipPath --clobber --repo " \){{ github.repository }}"
+          
+          Remove-Item `$zipPath -Force
+          Write-Host "✅ BACKUP BERHASIL! Silakan tutup RDP."
+          Start-Sleep -Seconds 5
+          "@
+          
+          $backupScript | Out-File -FilePath "C:\backup_chrome.ps1" -Encoding utf8
+          
+          $batContent = @"
+          @echo off
+          powershell -ExecutionPolicy Bypass -File C:\backup_chrome.ps1
+          pause
+          "@
+          $batContent | Out-File -FilePath "C:\Users\Public\Desktop\BACKUP CHROME NOW.bat" -Encoding ascii
+          
+          Write-Host "✅ Shortcut backup berhasil dibuat di Desktop"
+
+      - name: Tampilkan Info Koneksi RDP
+        run: |
+          $tsIP = tailscale ip -4
+          Write-Host "=========================================="
+          Write-Host "RDP SIAP DIGUNAKAN (Hostname: ${{ github.event.inputs.hostname }})"
+          Write-Host "IP Tailscale : $tsIP"
+          Write-Host "Username     : Administrator"
+          Write-Host "=========================================="
+          Write-Host "⚠️  JANGAN LUPA: Klik 'BACKUP CHROME NOW' di Desktop sebelum keluar!"
+
+      - name: Jaga Sesi Tetap Aktif
+        run: |
+          while ($true) { Start-Sleep -Seconds 60 }
