@@ -10,7 +10,7 @@ on:
       rdp_password:
         description: 'Password login RDP Windows'
         required: true
-        default: 'Richo!'
+        default: 'P@ssw0rdRDP123!'
 
 jobs:
   rdp:
@@ -86,6 +86,7 @@ jobs:
           $repo = "${{ github.repository }}"
           
           # Script PowerShell yang akan dijalankan saat user klik tombol Backup
+          # Tanda ` (backtick) digunakan agar variabel dieksekusi di RDP, bukan di GitHub Actions
           $backupScript = @"
           `$env:GH_TOKEN = "$token"
           Write-Host "Mulai backup profil Chrome untuk $hostnameInput..."
@@ -94,18 +95,26 @@ jobs:
           Start-Sleep -Seconds 3
           
           `$profilePath = "`$env:LOCALAPPDATA\Google\Chrome\User Data"
-          # PERBAIKAN: Simpan file zip ke folder Temp, bukan C:\ langsung
+          # Simpan file zip ke folder Temp
           `$zipPath = "`$env:TEMP\chrome_backup.zip" 
           
           if (Test-Path `$zipPath) { Remove-Item `$zipPath -Force }
           
           Write-Host "Mengompres file (ini mungkin butuh beberapa detik)..."
-          # PERBAIKAN: Tambahkan -ErrorAction Stop agar script berhenti jika gagal
           Compress-Archive -Path `$profilePath -DestinationPath `$zipPath -Force -ErrorAction Stop
           
           if (Test-Path `$zipPath) {
               Write-Host "Mengunggah ke GitHub Releases..."
-              gh release upload chrome-profile-backup-$hostnameInput `$zipPath --clobber --repo "$repo"
+              
+              # Cek apakah rilis sudah ada. Jika belum, buat rilis baru.
+              gh release view "chrome-profile-backup-$hostnameInput" --repo "$repo" 2>`$null
+              if (`$LASTEXITCODE -ne 0) {
+                  Write-Host "Membuat rilis baru untuk backup..."
+                  gh release create "chrome-profile-backup-$hostnameInput" --title "Backup Chrome - $hostnameInput" --notes "Backup otomatis profil Chrome untuk $hostnameInput." --repo "$repo"
+              }
+              
+              # Unggah file ke rilis
+              gh release upload "chrome-profile-backup-$hostnameInput" `$zipPath --clobber --repo "$repo"
               
               if (`$LASTEXITCODE -eq 0) {
                   Write-Host "✅ BACKUP BERHASIL! Silakan tutup RDP."
@@ -122,7 +131,7 @@ jobs:
           # Simpan script ke C:\
           $backupScript | Out-File -FilePath "C:\backup_chrome.ps1" -Encoding utf8
           
-          # PERBAIKAN: Tambahkan 'chcp 65001' agar cmd bisa membaca emoji/centang UTF-8
+          # Buat file .bat dengan chcp 65001 (UTF-8) agar emoji tampil normal
           $batContent = @"
           @echo off
           chcp 65001 >nul
