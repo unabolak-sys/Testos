@@ -17,6 +17,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 360
     
+    # Izin agar script bisa upload/download ke GitHub Release
     permissions:
       contents: write
 
@@ -30,25 +31,32 @@ jobs:
       - name: Setup User Administrator & RDP
         run: |
           Write-Host "🚀 Mengkonfigurasi Sistem..."
+          
+          # A. Enable RDP
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "UserAuthentication" -Value 0
+          
+          # B. Matikan Firewall
           Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled False
           
+          # C. Membuat User Administrator Baru (Karena bawaan di-rename)
           $password = ConvertTo-SecureString -String "${{ github.event.inputs.rdp_password }}" -AsPlainText -Force
           New-LocalUser -Name "Administrator" -Password $password -FullName "Administrator" -Description "RDP Admin Account"
           Add-LocalGroupMember -Group "Administrators" -Member "Administrator"
           Add-LocalGroupMember -Group "Remote Desktop Users" -Member "Administrator"
           
+          # D. Bypass UAC (Agar Full Mode Admin tanpa pop-up konfirmasi)
           Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name "ConsentPromptBehaviorAdmin" -Value 0
           Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name "PromptOnSecureDesktop" -Value 0
 
       - name: Restore Chrome Profile (Jika Ada)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # DINAMIS: Tag release berdasarkan hostname
           RELEASE_TAG: chrome-profile-backup-${{ github.event.inputs.hostname }}
         run: |
           Write-Host "🔄 Mencoba me-restore profil Chrome dari tag: $env:RELEASE_TAG"
+          
+          $ErrorActionPreference = "Continue"
           $releaseExists = gh release view $env:RELEASE_TAG --repo ${{ github.repository }} 2>$null
           
           if ($releaseExists) {
@@ -65,15 +73,22 @@ jobs:
           } else {
               Write-Host "⚠️ Belum ada file backup untuk hostname ini. Chrome akan mulai dari awal."
           }
+          
+          # Memastikan workflow tetap sukses meski tidak ada backup
+          exit 0
 
       - name: Buat Shortcut Backup di Desktop
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # DINAMIS: Masukkan hostname ke dalam script bat
+          # Mendapatkan input hostname dan token
           $hostnameInput = "${{ github.event.inputs.hostname }}"
+          $token = "${{ secrets.GITHUB_TOKEN }}"
+          $repo = "${{ github.repository }}"
           
+          # Script PowerShell yang akan dijalankan saat user klik tombol Backup
           $backupScript = @"
+          `$env:GH_TOKEN = "$token"
           Write-Host "⏳ Memulai backup profil Chrome untuk $hostnameInput..."
           Write-Host "Menutup Chrome..."
           Stop-Process -Name chrome -Force -ErrorAction SilentlyContinue
@@ -86,15 +101,17 @@ jobs:
           Compress-Archive -Path `$profilePath -DestinationPath `$zipPath -Force
           
           Write-Host "Mengunggah ke GitHub Releases..."
-          gh release upload chrome-profile-backup-$hostnameInput `$zipPath --clobber --repo "${{ github.repository }}"
+          gh release upload chrome-profile-backup-$hostnameInput `$zipPath --clobber --repo "$repo"
           
           Remove-Item `$zipPath -Force
           Write-Host "✅ BACKUP BERHASIL! Silakan tutup RDP."
           Start-Sleep -Seconds 5
           "@
           
+          # Simpan script ke C:\
           $backupScript | Out-File -FilePath "C:\backup_chrome.ps1" -Encoding utf8
           
+          # Buat file .bat di Desktop Publik agar bisa diklik
           $batContent = @"
           @echo off
           powershell -ExecutionPolicy Bypass -File C:\backup_chrome.ps1
@@ -112,6 +129,7 @@ jobs:
           Write-Host "=========================================="
           Write-Host "⚠️  JANGAN LUPA: Klik 'BACKUP CHROME NOW' di Desktop sebelum keluar!"
 
-      - name: Jaga Sesi Tetap Aktif
+      - name: Jaga Sesi Tetap Aktif (Maks 6 Jam)
         run: |
+          # Looping untuk menahan RDP agar tidak mati sebelum 6 jam
           while ($true) { Start-Sleep -Seconds 60 }
