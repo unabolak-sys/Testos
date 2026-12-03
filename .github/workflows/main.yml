@@ -10,7 +10,7 @@ on:
       rdp_password:
         description: 'Password login RDP Windows'
         required: true
-        default: 'P@ssw0rdRDP123!'
+        default: 'Richo!'
 
 jobs:
   rdp:
@@ -81,7 +81,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Mendapatkan input hostname dan token
           $hostnameInput = "${{ github.event.inputs.hostname }}"
           $token = "${{ secrets.GITHUB_TOKEN }}"
           $repo = "${{ github.repository }}"
@@ -89,31 +88,44 @@ jobs:
           # Script PowerShell yang akan dijalankan saat user klik tombol Backup
           $backupScript = @"
           `$env:GH_TOKEN = "$token"
-          Write-Host "⏳ Memulai backup profil Chrome untuk $hostnameInput..."
+          Write-Host "Mulai backup profil Chrome untuk $hostnameInput..."
           Write-Host "Menutup Chrome..."
           Stop-Process -Name chrome -Force -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 3
           
           `$profilePath = "`$env:LOCALAPPDATA\Google\Chrome\User Data"
-          `$zipPath = "C:\chrome_backup.zip"
+          # PERBAIKAN: Simpan file zip ke folder Temp, bukan C:\ langsung
+          `$zipPath = "`$env:TEMP\chrome_backup.zip" 
+          
+          if (Test-Path `$zipPath) { Remove-Item `$zipPath -Force }
           
           Write-Host "Mengompres file (ini mungkin butuh beberapa detik)..."
-          Compress-Archive -Path `$profilePath -DestinationPath `$zipPath -Force
+          # PERBAIKAN: Tambahkan -ErrorAction Stop agar script berhenti jika gagal
+          Compress-Archive -Path `$profilePath -DestinationPath `$zipPath -Force -ErrorAction Stop
           
-          Write-Host "Mengunggah ke GitHub Releases..."
-          gh release upload chrome-profile-backup-$hostnameInput `$zipPath --clobber --repo "$repo"
-          
-          Remove-Item `$zipPath -Force
-          Write-Host "✅ BACKUP BERHASIL! Silakan tutup RDP."
+          if (Test-Path `$zipPath) {
+              Write-Host "Mengunggah ke GitHub Releases..."
+              gh release upload chrome-profile-backup-$hostnameInput `$zipPath --clobber --repo "$repo"
+              
+              if (`$LASTEXITCODE -eq 0) {
+                  Write-Host "✅ BACKUP BERHASIL! Silakan tutup RDP."
+                  Remove-Item `$zipPath -Force
+              } else {
+                  Write-Host "❌ GAGAL MENGUNGGAH ke GitHub. Cek koneksi internet."
+              }
+          } else {
+              Write-Host "❌ GAGAL MEMBUAT FILE ZIP."
+          }
           Start-Sleep -Seconds 5
           "@
           
           # Simpan script ke C:\
           $backupScript | Out-File -FilePath "C:\backup_chrome.ps1" -Encoding utf8
           
-          # Buat file .bat di Desktop Publik agar bisa diklik
+          # PERBAIKAN: Tambahkan 'chcp 65001' agar cmd bisa membaca emoji/centang UTF-8
           $batContent = @"
           @echo off
+          chcp 65001 >nul
           powershell -ExecutionPolicy Bypass -File C:\backup_chrome.ps1
           pause
           "@
