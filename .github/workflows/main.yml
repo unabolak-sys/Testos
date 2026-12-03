@@ -6,11 +6,11 @@ on:
       hostname:
         description: 'Nama komputer di Tailscale (WAJIB BEDA untuk setiap RDP)'
         required: true
-        default: 'rdp-1'
+        default: 'rdp-github-1'
       rdp_password:
         description: 'Password login RDP Windows'
         required: true
-        default: 'Richo!'
+        default: 'P@ssw0rdRDP123!'
 
 jobs:
   rdp:
@@ -41,15 +41,15 @@ jobs:
           Add-LocalGroupMember -Group "Administrators" -Member "Administrator"
           Add-LocalGroupMember -Group "Remote Desktop Users" -Member "Administrator"
           
-          # D. Bypass UAC (Agar Full Mode Admin tanpa pop-up konfirmasi)
+          # D. Bypass UAC
           Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name "ConsentPromptBehaviorAdmin" -Value 0
           Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name "PromptOnSecureDesktop" -Value 0
 
       - name: Optimize Performance (Programs Mode)
         run: |
-          Write-Host "⚡ Mengubah Performance Options ke Mode 'Programs'..."
-          # Nilai 2 berarti memprioritaskan CPU untuk aplikasi foreground (Programs)
-          Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\PriorityControl' -Name "Win32PrioritySeparation" -Value 2
+          Write-Host "⚡ Mengubah Performance Options ke Mode 'Programs' (Server Value)..."
+          # Nilai 38 (Desimal) adalah nilai untuk mode "Programs" pada Windows Server
+          Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\PriorityControl' -Name "Win32PrioritySeparation" -Value 38
           Write-Host "✅ Mode Programs berhasil diaktifkan!"
 
       - name: Tampilkan Info Koneksi RDP
@@ -64,5 +64,4 @@ jobs:
 
       - name: Jaga Sesi Tetap Aktif (Maks 6 Jam)
         run: |
-          # Looping untuk menahan RDP agar tidak mati sebelum 6 jam
           while ($true) { Start-Sleep -Seconds 60 }
