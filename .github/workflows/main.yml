@@ -24,62 +24,39 @@ jobs:
       - name: Hubungkan ke Tailscale
         uses: tailscale/github-action@v3
         with:
-          authkey: ${{ secrets.TS_AUTHKEY }}
+          authkey: ${{ secrets.TS_AUTHKEY }} 
           args: --hostname=${{ github.event.inputs.hostname }}
 
       - name: Setup User Administrator & RDP
         run: |
           Write-Host "🚀 Mengkonfigurasi Sistem..."
-          
-          # Enable RDP
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "UserAuthentication" -Value 0
-          
-          # Matikan firewall
           Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled False
           
-          $username = "Administrator"
-          \( password = ' \){{ github.event.inputs.rdp_password }}'
+          $password = ConvertTo-SecureString -String "${{ github.event.inputs.rdp_password }}" -AsPlainText -Force
+          New-LocalUser -Name "Administrator" -Password $password -FullName "Administrator" -Description "RDP Admin Account"
+          Add-LocalGroupMember -Group "Administrators" -Member "Administrator"
+          Add-LocalGroupMember -Group "Remote Desktop Users" -Member "Administrator"
           
-          Write-Host "Mencoba mengaktifkan akun $username..."
-          
-          # Coba enable dulu
-          net user $username "$password" /active:yes 2>$null
-          
-          if ($LASTEXITCODE -ne 0) {
-              Write-Host "Akun $username tidak ditemukan. Membuat akun baru..."
-              net user $username "$password" /add
-              net localgroup Administrators $username /add
-          } else {
-              Write-Host "Akun $username berhasil diaktifkan."
-          }
-          
-          # Pastikan masuk group Remote Desktop Users
-          net localgroup "Remote Desktop Users" $username /add 2>$null
-          
-          # Matikan UAC prompt
           Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name "ConsentPromptBehaviorAdmin" -Value 0
           Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name "PromptOnSecureDesktop" -Value 0
-          
-          Write-Host "✅ Setup user selesai. Username: $username"
 
       - name: Restore Chrome Profile (Jika Ada)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # DINAMIS: Tag release berdasarkan hostname
           RELEASE_TAG: chrome-profile-backup-${{ github.event.inputs.hostname }}
         run: |
           Write-Host "🔄 Mencoba me-restore profil Chrome dari tag: $env:RELEASE_TAG"
+          $releaseExists = gh release view $env:RELEASE_TAG --repo ${{ github.repository }} 2>$null
           
-          gh release view $env:RELEASE_TAG --repo ${{ github.repository }} 2>$null
-          
-          if ($LASTEXITCODE -eq 0) {
+          if ($releaseExists) {
               Write-Host "📥 Backup ditemukan! Mengunduh..."
               gh release download $env:RELEASE_TAG -p "chrome_backup.zip" --repo ${{ github.repository }} --clobber
               
               $dest = "$env:LOCALAPPDATA\Google\Chrome\User Data"
-              if (-not (Test-Path $dest)) { 
-                  New-Item -ItemType Directory -Force -Path $dest | Out-Null 
-              }
+              if (-not (Test-Path $dest)) { New-Item -ItemType Directory -Force -Path $dest | Out-Null }
               
               Write-Host "📦 Mengekstrak profil..."
               Expand-Archive -Path "chrome_backup.zip" -DestinationPath $dest -Force
@@ -93,7 +70,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          \( hostnameInput = " \){{ github.event.inputs.hostname }}"
+          # DINAMIS: Masukkan hostname ke dalam script bat
+          $hostnameInput = "${{ github.event.inputs.hostname }}"
           
           $backupScript = @"
           Write-Host "⏳ Memulai backup profil Chrome untuk $hostnameInput..."
@@ -108,16 +86,7 @@ jobs:
           Compress-Archive -Path `$profilePath -DestinationPath `$zipPath -Force
           
           Write-Host "Mengunggah ke GitHub Releases..."
-          `$tag = "chrome-profile-backup-$hostnameInput"
-          
-          # Buat release dulu jika belum ada
-          gh release view `\( tag --repo " \){{ github.repository }}" 2>`$null
-          if (`$LASTEXITCODE -ne 0) {
-              Write-Host "📦 Release belum ada, membuat release baru..."
-              gh release create `$tag --title "Chrome Profile Backup - \( hostnameInput" --notes "Auto-generated backup" --repo " \){{ github.repository }}"
-          }
-          
-          gh release upload `$tag `\( zipPath --clobber --repo " \){{ github.repository }}"
+          gh release upload chrome-profile-backup-$hostnameInput `$zipPath --clobber --repo "${{ github.repository }}"
           
           Remove-Item `$zipPath -Force
           Write-Host "✅ BACKUP BERHASIL! Silakan tutup RDP."
@@ -132,8 +101,6 @@ jobs:
           pause
           "@
           $batContent | Out-File -FilePath "C:\Users\Public\Desktop\BACKUP CHROME NOW.bat" -Encoding ascii
-          
-          Write-Host "✅ Shortcut backup berhasil dibuat di Desktop"
 
       - name: Tampilkan Info Koneksi RDP
         run: |
