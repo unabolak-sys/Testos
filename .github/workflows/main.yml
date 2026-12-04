@@ -6,11 +6,11 @@ on:
       hostname:
         description: 'Nama komputer di Tailscale (WAJIB BEDA untuk setiap RDP)'
         required: true
-        default: 'rdp-github-1'
+        default: 'rdp-1'
       rdp_password:
         description: 'Password login RDP Windows'
         required: true
-        default: 'P@ssw0rdRDP123!'
+        default: 'Richo!'
 
 jobs:
   rdp:
